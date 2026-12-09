@@ -1,0 +1,40 @@
+#[cfg(quartz)]
+extern crate block;
+#[macro_use]
+extern crate cfg_if;
+pub use hbb_common::libc;
+#[cfg(dxgi)]
+extern crate winapi;
+
+pub use common::*;
+
+#[cfg(quartz)]
+pub mod quartz;
+
+#[cfg(x11)]
+pub mod x11;
+
+#[cfg(all(x11, feature = "wayland"))]
+pub mod wayland;
+
+#[cfg(dxgi)]
+pub mod dxgi;
+
+#[cfg(dxgi)]
+pub use dxgi::priority::HighResCaptureThreadGuard;
+
+#[cfg(not(dxgi))]
+pub struct HighResCaptureThreadGuard;
+
+#[cfg(not(dxgi))]
+impl HighResCaptureThreadGuard {
+    #[inline]
+    pub fn enter() -> Self {
+        Self
+    }
+}
+
+#[cfg(target_os = "android")]
+pub mod android;
+
+mod common;
