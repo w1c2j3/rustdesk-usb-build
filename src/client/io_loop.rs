@@ -108,6 +108,22 @@ pub struct Remote<T: InvokeUiSession> {
     usb_redir: crate::client::usb_redir::UsbRedirClient,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     usb_evt_rx: mpsc::UnboundedReceiver<usb_redir::UsbSessionEvent>,
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    usb_evt_rx: (),
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+async fn recv_usb_event(
+    rx: &mut mpsc::UnboundedReceiver<usb_redir::UsbSessionEvent>,
+) -> Option<String> {
+    rx.recv()
+        .await
+        .and_then(|evt| serde_json::to_string(&evt).ok())
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+async fn recv_usb_event(_rx: &mut ()) -> Option<String> {
+    std::future::pending().await
 }
 
 #[derive(Default)]
@@ -175,20 +191,8 @@ impl<T: InvokeUiSession> Remote<T> {
             usb_redir,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             usb_evt_rx,
-        }
-    }
-
-    async fn next_usb_event(&mut self) -> Option<String> {
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        {
-            self.usb_evt_rx
-                .recv()
-                .await
-                .and_then(|evt| serde_json::to_string(&evt).ok())
-        }
-        #[cfg(any(target_os = "android", target_os = "ios"))]
-        {
-            std::future::pending().await
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            usb_evt_rx: (),
         }
     }
 
@@ -364,7 +368,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
                             self.handle_local_clipboard_msg(&mut peer, _msg).await;
                         }
-                        Some(usb_evt_json) = self.next_usb_event() => {
+                        Some(usb_evt_json) = recv_usb_event(&mut self.usb_evt_rx) => {
                             self.handler.handle_usb_redir_event(usb_evt_json);
                         }
                         _ = self.timer.tick() => {
