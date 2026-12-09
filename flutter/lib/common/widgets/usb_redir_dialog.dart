@@ -64,9 +64,45 @@ class _UsbDeviceItem {
 }
 
 void showUsbRedirDialog(BuildContext context, FFI ffi) {
+  final manualRefresh = 0.obs;
   ffi.dialogManager.show(
     (setState, close, dialogContext) {
-      return _UsbRedirDialog(ffi: ffi, onClose: close);
+      return CustomAlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.usb, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(translate('USB redirection')),
+            ),
+            IconButton(
+              tooltip: translate('Refresh'),
+              onPressed: () => manualRefresh.value++,
+              icon: const Icon(Icons.refresh, size: 18),
+            ),
+          ],
+        ),
+        contentBoxConstraints: const BoxConstraints(
+          minWidth: 520,
+          maxWidth: 640,
+        ),
+        content: _UsbRedirDialogBody(
+          ffi: ffi,
+          manualRefresh: manualRefresh,
+        ),
+        actions: [
+          dialogButton(
+            'Refresh',
+            onPressed: () => manualRefresh.value++,
+            isOutline: true,
+          ),
+          dialogButton(
+            'Close',
+            onPressed: close,
+          ),
+        ],
+        onCancel: close,
+      );
     },
     tag: 'usb_redir',
     clickMaskDismiss: true,
@@ -74,21 +110,22 @@ void showUsbRedirDialog(BuildContext context, FFI ffi) {
   );
 }
 
-class _UsbRedirDialog extends StatefulWidget {
+class _UsbRedirDialogBody extends StatefulWidget {
   final FFI ffi;
-  final VoidCallback onClose;
+  final RxInt manualRefresh;
 
-  const _UsbRedirDialog({
+  const _UsbRedirDialogBody({
     required this.ffi,
-    required this.onClose,
+    required this.manualRefresh,
   });
 
   @override
-  State<_UsbRedirDialog> createState() => _UsbRedirDialogState();
+  State<_UsbRedirDialogBody> createState() => _UsbRedirDialogBodyState();
 }
 
-class _UsbRedirDialogState extends State<_UsbRedirDialog> {
+class _UsbRedirDialogBodyState extends State<_UsbRedirDialogBody> {
   Worker? _eventWorker;
+  Worker? _refreshWorker;
   String _backend = '';
   bool _stubSupported = false;
   bool _peerSupported = false;
@@ -107,11 +144,16 @@ class _UsbRedirDialogState extends State<_UsbRedirDialog> {
       if (!mounted) return;
       _handleLatestEvent();
     });
+    _refreshWorker = ever<int>(widget.manualRefresh, (_) {
+      if (!mounted) return;
+      _refreshState();
+    });
   }
 
   @override
   void dispose() {
     _eventWorker?.dispose();
+    _refreshWorker?.dispose();
     super.dispose();
   }
 
@@ -526,113 +568,81 @@ class _UsbRedirDialogState extends State<_UsbRedirDialog> {
     const remoteDriverHint =
         'Remote host VHCI driver (usbip-win2 on Windows or vhci_hcd on Linux) is not ready, or remote host does not support USB redirection. Also make sure "Allow USB redirection" is enabled in remote Security -> Permissions.';
 
-    return CustomAlertDialog(
-      title: Row(
+    return SizedBox(
+      width: 560,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.usb, size: 20),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(translate('USB redirection')),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _buildStatusPill(
+                context,
+                'Local: ${_backend.isNotEmpty ? _backend : "unknown"} ${_stubSupported ? "ready" : "missing"}',
+                _stubSupported ? Colors.green : Colors.orange,
+                _stubSupported
+                    ? Icons.check_circle_outline
+                    : Icons.warning_amber,
+              ),
+              _buildStatusPill(
+                context,
+                'Remote VHCI: ${_peerSupported ? "ready" : "unavailable"}',
+                _peerSupported ? Colors.green : Colors.orange,
+                _peerSupported
+                    ? Icons.check_circle_outline
+                    : Icons.warning_amber,
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: translate('Refresh'),
-            onPressed: () => _refreshState(),
-            icon: const Icon(Icons.refresh, size: 18),
+          const SizedBox(height: 10),
+          if (!_stubSupported)
+            _buildBanner(context, localDriverHint, Colors.orange,
+                icon: Icons.warning_amber),
+          if (!_peerSupported)
+            _buildBanner(context, remoteDriverHint, Colors.orange,
+                icon: Icons.info_outline),
+          if (_listError.isNotEmpty)
+            _buildBanner(context, _listError, Colors.red,
+                icon: Icons.error_outline),
+          if (_bannerMessage.isNotEmpty)
+            _buildBanner(
+              context,
+              _bannerMessage,
+              _bannerIsError ? Colors.red : Colors.green,
+              icon: _bannerIsError
+                  ? Icons.error_outline
+                  : Icons.check_circle_outline,
+            ),
+          if (_pendingUnsafeConfirm != null)
+            _buildUnsafeConfirmCard(context, _pendingUnsafeConfirm!),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320, minHeight: 100),
+            child: _devices.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Text(
+                        _stubSupported
+                            ? 'No local USB devices found. Plug in a USB device and click Refresh.'
+                            : 'No local USB devices available.',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: _devices
+                          .map((d) => _buildDeviceRow(context, d))
+                          .toList(),
+                    ),
+                  ),
           ),
         ],
       ),
-      contentBoxConstraints: const BoxConstraints(
-        minWidth: 520,
-        maxWidth: 640,
-      ),
-      content: SizedBox(
-        width: 560,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                _buildStatusPill(
-                  context,
-                  'Local: ${_backend.isNotEmpty ? _backend : "unknown"} ${_stubSupported ? "ready" : "missing"}',
-                  _stubSupported ? Colors.green : Colors.orange,
-                  _stubSupported
-                      ? Icons.check_circle_outline
-                      : Icons.warning_amber,
-                ),
-                _buildStatusPill(
-                  context,
-                  'Remote VHCI: ${_peerSupported ? "ready" : "unavailable"}',
-                  _peerSupported ? Colors.green : Colors.orange,
-                  _peerSupported
-                      ? Icons.check_circle_outline
-                      : Icons.warning_amber,
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (!_stubSupported)
-              _buildBanner(context, localDriverHint, Colors.orange,
-                  icon: Icons.warning_amber),
-            if (!_peerSupported)
-              _buildBanner(context, remoteDriverHint, Colors.orange,
-                  icon: Icons.info_outline),
-            if (_listError.isNotEmpty)
-              _buildBanner(context, _listError, Colors.red,
-                  icon: Icons.error_outline),
-            if (_bannerMessage.isNotEmpty)
-              _buildBanner(
-                context,
-                _bannerMessage,
-                _bannerIsError ? Colors.red : Colors.green,
-                icon: _bannerIsError
-                    ? Icons.error_outline
-                    : Icons.check_circle_outline,
-              ),
-            if (_pendingUnsafeConfirm != null)
-              _buildUnsafeConfirmCard(context, _pendingUnsafeConfirm!),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320, minHeight: 100),
-              child: _devices.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 28),
-                        child: Text(
-                          _stubSupported
-                              ? 'No local USB devices found. Plug in a USB device and click Refresh.'
-                              : 'No local USB devices available.',
-                          style: Theme.of(context).textTheme.bodyMedium,
-                          textAlign: TextAlign.center,
-                        ),
-                      ),
-                    )
-                  : SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: _devices
-                            .map((d) => _buildDeviceRow(context, d))
-                            .toList(),
-                      ),
-                    ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        dialogButton(
-          'Refresh',
-          onPressed: () => _refreshState(),
-          isOutline: true,
-        ),
-        dialogButton(
-          'Close',
-          onPressed: widget.onClose,
-        ),
-      ],
-      onCancel: widget.onClose,
     );
   }
 }
